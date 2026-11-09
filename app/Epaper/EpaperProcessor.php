@@ -22,8 +22,12 @@ class EpaperProcessor
     ) {
     }
 
-    /** Read the PDF's words (again), then index them. */
-    public function process(EpaperEdition $edition): void
+    /**
+     * Read the PDF's words (again), then index them. Reading takes seconds; indexing a
+     * full paper takes minutes of embedding calls, so a web request passes
+     * $indexNow = false and leaves that part to the scheduled `epaper:index`.
+     */
+    public function process(EpaperEdition $edition, bool $indexNow = true): void
     {
         @set_time_limit(0);
         @ini_set('memory_limit', '1024M');
@@ -56,18 +60,22 @@ class EpaperProcessor
             'text_error'  => $withText > 0 ? null : 'No readable text: the pages look like scanned images.',
         ]);
 
-        $this->syncIndex($edition->fresh());
+        $this->syncIndex($edition->fresh(), $indexNow);
     }
 
     /**
      * Published editions with text are in the Researcher Portal; anything else is
      * taken out. Re-running is cheap: unchanged pages keep their embeddings.
      */
-    public function syncIndex(EpaperEdition $edition): void
+    public function syncIndex(EpaperEdition $edition, bool $indexNow = true): void
     {
         if (!$edition->is_published || !$edition->isSearchable()) {
             $this->removeFromIndex($edition->id);
             $edition->update(['text_indexed_at' => null]);
+            return;
+        }
+        if (!$indexNow) {
+            $edition->update(['text_indexed_at' => null]); // the scheduled epaper:index picks it up
             return;
         }
         if (!$this->ai->hasApiKey()) {

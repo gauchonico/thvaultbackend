@@ -9,7 +9,7 @@ use Illuminate\Console\Command;
 class IndexEpaper extends Command
 {
     /**
-     * php artisan epaper:index            editions not read yet (and stuck runs); failed PDFs wait for a manual re-read
+     * php artisan epaper:index            editions not read or not indexed yet (and stuck runs); failed PDFs wait for a manual re-read
      * php artisan epaper:index 12         one edition
      * php artisan epaper:index --all      every edition, e.g. after the first deploy
      */
@@ -18,7 +18,7 @@ class IndexEpaper extends Command
 
     protected $description = 'Read ePaper PDFs\' text for reader search and the Researcher Portal';
 
-    public function handle(EpaperProcessor $processor): int
+    public function handle(EpaperProcessor $processor, \App\Services\AiClient $ai): int
     {
         $editions = match (true) {
             (bool) $this->argument('edition') => EpaperEdition::whereKey($this->argument('edition'))->get(),
@@ -27,10 +27,15 @@ class IndexEpaper extends Command
                 ->where('text_status', 'pending')
                 // A run that died mid-way (deploy, timeout) is picked up again.
                 ->orWhere(fn ($q) => $q->where('text_status', 'processing')->where('updated_at', '<', now()->subMinutes(30)))
-                // Read, but the Researcher Portal part failed.
-                ->orWhere(fn ($q) => $q->where('text_status', 'done')->where('is_published', true)->whereNull('text_indexed_at')->whereNotNull('text_error'))
+                // Read, published, and waiting for (or retrying) the Researcher Portal.
+                ->orWhere(fn ($q) => $q->where('text_status', 'done')->where('is_published', true)->whereNull('text_indexed_at'))
             )->orderByDesc('issue_date')->limit(20)->get(),
         };
+
+        if (!$ai->hasApiKey()) {
+            // Without embeddings only reading helps; don't retry indexing every ten minutes.
+            $editions = $editions->reject(fn ($e) => $e->text_status === 'done' && !$this->argument('edition') && !$this->option('all'));
+        }
 
         foreach ($editions as $edition) {
             $edition->loadMissing('publication');

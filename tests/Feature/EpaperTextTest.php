@@ -155,11 +155,21 @@ class EpaperTextTest extends TestCase
         $this->actingAs($admin)->putJson("/api/admin/epaper/editions/{$this->edition->id}", ['is_published' => false])->assertOk();
         $this->assertSame(0, SearchableChunk::where('source_type', 'epaper')->count());
 
+        // Re-publishing queues it for the scheduled indexer rather than embedding in the request.
         $this->actingAs($admin)->putJson("/api/admin/epaper/editions/{$this->edition->id}", ['is_published' => true])->assertOk();
+        $this->assertSame(0, SearchableChunk::where('source_type', 'epaper')->count());
+        $this->artisan('epaper:index')->assertSuccessful();
         $this->assertSame(2, SearchableChunk::where('source_type', 'epaper')->count());
 
         $this->actingAs($admin)->deleteJson("/api/admin/epaper/editions/{$this->edition->id}")->assertOk();
         $this->assertSame(0, SearchableChunk::where('source_type', 'epaper')->count());
+    }
+
+    public function test_text_is_cleaned_of_bad_bytes_and_split_drop_caps(): void
+    {
+        $clean = app(\App\Epaper\EpaperTextExtractor::class)->clean("BY SIMON EMWAMU\nT\nhe thick tree cover\nA\nt least 523 \xC3 people. Plan B is ready. Vitamin C and govern-\nment");
+
+        $this->assertSame("BY SIMON EMWAMU\nThe thick tree cover\nAt least 523 ? people. Plan B is ready. Vitamin C and government", $clean);
     }
 
     public function test_a_scanned_paper_is_marked_as_having_no_text(): void

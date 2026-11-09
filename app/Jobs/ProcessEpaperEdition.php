@@ -22,6 +22,7 @@ class ProcessEpaperEdition
             return;
         }
 
-        $this->reextract ? $processor->process($edition) : $processor->syncIndex($edition);
+        // Runs inside a web request: read now, leave the slow indexing to the scheduler.
+        $this->reextract ? $processor->process($edition, indexNow: false) : $processor->syncIndex($edition, indexNow: false);
     }
 }

@@ -66,9 +66,15 @@ class EpaperSource implements ContentSource
     private function title(EpaperEdition $edition, int $page, string $text): string
     {
         $base = "{$edition->publication->name}, {$edition->issue_date->format('j M Y')}, page {$page}";
+        // Skip the running header ("13 DAILY MONITOR | MONDAY, NOVEMBER 2, 2026"), web
+        // addresses, bylines and section labels; the first real line is the lead headline.
+        $paper = mb_strtolower($edition->publication->name);
         $headline = collect(explode("\n", $text))
             ->map(fn ($line) => trim($line))
-            ->first(fn ($line) => str_word_count($line) >= 3 && mb_strlen($line) <= 120);
+            ->first(fn ($line) => str_word_count($line) >= 4 && mb_strlen($line) <= 120
+                && !str_contains(mb_strtolower($line), $paper)
+                && !preg_match('/www\.|\bBY [A-Z]|\b(19|20)\d\d\b|\|/u', $line)
+                && $line !== mb_strtoupper($line));
 
         return $headline ? "{$base}: " . \Illuminate\Support\Str::limit($headline, 90) : $base;
     }
