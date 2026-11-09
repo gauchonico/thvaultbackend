@@ -106,6 +106,7 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // ePaper PDF, streamed after the same Free/Subscribers check as shows
     Route::get('/epaper/editions/{edition}/file', [EpaperController::class, 'file'])->middleware('throttle:60,1');
+    Route::get('/epaper/editions/{edition}/search', [EpaperController::class, 'search'])->middleware('throttle:60,1');
 
     // Mobile money payments (only live when PAYMENTS_DRIVER isn't 'none')
     Route::post('/payments',             [PaymentController::class, 'store']);
@@ -114,6 +115,7 @@ Route::middleware('auth:sanctum')->group(function () {
     // Researcher Portal — gated behind auth since each search costs an OpenAI call.
     Route::prefix('v1/researcher')->group(function () {
         Route::post('/search', [ResearcherSearchController::class, 'search']);
+        Route::get('/outlets', [ResearcherSearchController::class, 'outlets']);
     });
 
     // Admin routes (add IsAdmin middleware later)
@@ -209,6 +211,7 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function ()
     Route::post('/epaper/editions',                      [AdminEpaperController::class, 'storeEdition']);
     Route::put('/epaper/editions/{edition}',             [AdminEpaperController::class, 'updateEdition']);
     Route::delete('/epaper/editions/{edition}',          [AdminEpaperController::class, 'destroyEdition']);
+    Route::post('/epaper/editions/{edition}/read-text',  [AdminEpaperController::class, 'readText']);
     Route::post('/epaper/uploads',                       [AdminEpaperController::class, 'startUpload']);
     Route::post('/epaper/uploads/{uploadId}/chunks',     [AdminEpaperController::class, 'uploadChunk']);
     Route::delete('/epaper/uploads/{uploadId}',          [AdminEpaperController::class, 'cancelUpload']);

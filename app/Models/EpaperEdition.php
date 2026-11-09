@@ -11,7 +11,7 @@ class EpaperEdition extends Model
 {
     protected $fillable = [
         'publication_id', 'issue_date', 'title', 'cover', 'file_path', 'file_size',
-        'page_count', 'access_level', 'is_published',
+        'page_count', 'access_level', 'is_published', 'text_status', 'text_pages', 'text_error', 'text_indexed_at',
     ];
 
     protected $casts = [
@@ -19,6 +19,8 @@ class EpaperEdition extends Model
         'file_size'    => 'integer',
         'page_count'   => 'integer',
         'is_published' => 'boolean',
+        'text_pages'   => 'integer',
+        'text_indexed_at' => 'datetime',
     ];
 
     // The PDF is only ever streamed through the API (after an access check), never linked.
@@ -34,6 +36,17 @@ class EpaperEdition extends Model
     {
         if (!$value) return null;
         return Str::startsWith($value, ['http://', 'https://']) ? $value : Storage::disk('public')->url($value);
+    }
+
+    public function pages(): \Illuminate\Database\Eloquent\Relations\HasMany
+    {
+        return $this->hasMany(EpaperPage::class)->orderBy('page_number');
+    }
+
+    /** Its words have been read, so it can be searched in the reader. */
+    public function isSearchable(): bool
+    {
+        return $this->text_status === 'done' && $this->text_pages > 0;
     }
 
     public function publication(): BelongsTo

@@ -27,7 +27,7 @@ class SearchIndex
      * Best passage per document, best first.
      *
      * @param float[] $vector The embedded query.
-     * @param array{outlet?: ?string, date_from?: ?string, date_to?: ?string} $filters
+     * @param array{outlet?: ?string, source_type?: ?string, date_from?: ?string, date_to?: ?string} $filters
      * @return Collection<int, array{chunk: SearchableChunk, score: float, keyword: bool}>
      *         score is cosine similarity; keyword is whether the passage matched the words.
      */
@@ -107,6 +107,7 @@ class SearchIndex
         return SearchableChunk::query()
             ->whereNotNull('embedding')
             ->when($filters['outlet'] ?? null, fn ($q, $outlet) => $q->where('outlet', $outlet))
+            ->when($filters['source_type'] ?? null, fn ($q, $type) => $q->where('source_type', $type))
             ->when($filters['date_from'] ?? null, fn ($q, $date) => $q->where('published_at', '>=', $date))
             ->when($filters['date_to'] ?? null, fn ($q, $date) => $q->where('published_at', '<=', $date))
             ->orderByDesc('published_at')
@@ -128,6 +129,7 @@ class SearchIndex
 
         foreach ([
             'outlet'    => 'outlet = ?',
+            'source_type' => 'source_type = ?',
             'date_from' => 'published_at >= ?',
             'date_to'   => 'published_at <= ?',
         ] as $key => $clause) {

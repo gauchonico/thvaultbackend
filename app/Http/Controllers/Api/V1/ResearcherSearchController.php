@@ -36,6 +36,7 @@ class ResearcherSearchController extends Controller
         $data = $request->validate([
             'query'     => 'required|string|min:2|max:500',
             'brand'     => 'nullable|string|max:255',
+            'type'      => 'nullable|in:article,epaper',
             'date_from' => 'nullable|date',
             'date_to'   => 'nullable|date|after_or_equal:date_from',
         ]);
@@ -67,6 +68,7 @@ class ResearcherSearchController extends Controller
         $scored = $this->index
             ->search($data['query'], $queryVector, [
                 'outlet'    => $data['brand'] ?? null,
+                'source_type' => $data['type'] ?? null,
                 'date_from' => $data['date_from'] ?? null,
                 'date_to'   => $data['date_to'] ?? null,
             ], self::CANDIDATE_ARTICLES * 2)
@@ -100,7 +102,9 @@ class ResearcherSearchController extends Controller
             $summary = null;
         }
 
-        $results = $kept->map(fn ($item) => $this->formatResult($item['chunk'], $item['score']))->values();
+        // ePaper pages are ours: a subscriber reads them in full. Other paywalled outlets stay teasers.
+        $readsEpaper = $request->user()->is_admin || $request->user()->isPaidSubscriber();
+        $results = $kept->map(fn ($item) => $this->formatResult($item['chunk'], $item['score'], $readsEpaper))->values();
 
         return response()->json([
             'query'         => $data['query'],
@@ -113,8 +117,23 @@ class ResearcherSearchController extends Controller
         ]);
     }
 
-    private function formatResult(SearchableChunk $chunk, float $score): array
+    // GET /api/v1/researcher/outlets — what's in the archive, for the filters.
+    public function outlets(): JsonResponse
     {
+        $rows = SearchableChunk::query()
+            ->selectRaw('outlet, source_type, COUNT(DISTINCT document_id) AS documents')
+            ->groupBy('outlet', 'source_type')->orderBy('outlet')->get();
+
+        return response()->json($rows->groupBy('outlet')->map(fn ($types, $outlet) => [
+            'name'  => $outlet,
+            'types' => $types->mapWithKeys(fn ($t) => [$t->source_type => (int) $t->documents]),
+        ])->values());
+    }
+
+    private function formatResult(SearchableChunk $chunk, float $score, bool $readsEpaper = false): array
+    {
+        $full = $chunk->access_level === 'public' || ($chunk->source_type === 'epaper' && $readsEpaper);
+
         return [
             'id'            => $chunk->id,
             'brand_name'    => $chunk->outlet,
@@ -123,7 +142,7 @@ class ResearcherSearchController extends Controller
             'source_url'    => $chunk->source_url,
             'source_ref'    => $chunk->source_ref,
             'access_level'  => $chunk->access_level,
-            'excerpt'       => $chunk->access_level === 'public'
+            'excerpt'       => $full
                 ? $chunk->chunk_content
                 : Str::words($chunk->chunk_content, self::SUBSCRIBER_EXCERPT_WORDS),
             'published_at'  => optional($chunk->published_at)->toIso8601String(),

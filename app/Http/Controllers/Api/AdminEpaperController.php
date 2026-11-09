@@ -2,7 +2,9 @@
 
 namespace App\Http\Controllers\Api;
 
+use App\Epaper\EpaperProcessor;
 use App\Http\Controllers\Controller;
+use App\Jobs\ProcessEpaperEdition;
 use App\Models\EpaperEdition;
 use App\Models\Publication;
 use Illuminate\Http\Request;
@@ -106,6 +108,7 @@ class AdminEpaperController extends Controller
             $edition->cover = $request->file('cover')->store('epaper/covers', 'public');
         }
         $edition->save();
+        ProcessEpaperEdition::dispatchAfterResponse($edition->id);
 
         return response()->json($edition->load('publication:id,name,slug,accent_color'), 201);
     }
@@ -133,6 +136,7 @@ class AdminEpaperController extends Controller
             Storage::disk(EpaperEdition::disk())->delete($edition->file_path);
             $edition->file_path = $file['path'];
             $edition->file_size = $file['size'];
+            $edition->text_status = 'pending';
         }
 
         if ($request->hasFile('cover')) {
@@ -140,18 +144,36 @@ class AdminEpaperController extends Controller
             $edition->cover = $request->file('cover')->store('epaper/covers', 'public');
         }
 
-        $edition->fill(collect($data)->except(['upload_id', 'total_chunks', 'cover'])->all())->save();
+        $edition->fill(collect($data)->except(['upload_id', 'total_chunks', 'cover'])->all());
+        // A new PDF is read again; a change to what the portal shows (date, title, access,
+        // published) only refreshes the index from the words already read.
+        $reread = $edition->isDirty('file_path');
+        $reindex = $edition->isDirty(['is_published', 'access_level', 'issue_date', 'publication_id']);
+        $edition->save();
+        if ($reread || $reindex) {
+            ProcessEpaperEdition::dispatchAfterResponse($edition->id, reextract: $reread);
+        }
 
         return response()->json($edition->fresh()->load('publication:id,name,slug,accent_color'));
     }
 
     // DELETE /api/admin/epaper/editions/{edition}
-    public function destroyEdition(EpaperEdition $edition)
+    public function destroyEdition(EpaperEdition $edition, EpaperProcessor $processor)
     {
+        $processor->removeFromIndex($edition->id);
         $this->deleteFiles($edition);
         $edition->delete();
 
         return response()->json(['message' => 'Edition deleted']);
+    }
+
+    // POST /api/admin/epaper/editions/{edition}/read-text — read the PDF's words again
+    public function readText(EpaperEdition $edition)
+    {
+        $edition->update(['text_status' => 'pending', 'text_error' => null]);
+        ProcessEpaperEdition::dispatchAfterResponse($edition->id);
+
+        return response()->json($edition->fresh()->load('publication:id,name,slug,accent_color'));
     }
 
     // ─── Chunked PDF uploads ──────────────────────────────────────────────────

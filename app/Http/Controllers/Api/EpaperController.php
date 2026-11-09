@@ -73,6 +73,7 @@ class EpaperController extends Controller
 
         $edition->load('publication');
         $edition->setAttribute('access', $edition->accessFor($user));
+        $edition->setAttribute('searchable', $edition->isSearchable());
 
         $published = fn () => EpaperEdition::where('is_published', true);
 
@@ -88,6 +89,54 @@ class EpaperController extends Controller
                 ->whereDate('issue_date', $edition->issue_date)->where('id', '!=', $edition->id)
                 ->orderBy('publication_id')->get(['id', 'publication_id', 'issue_date', 'title', 'cover']),
         ]);
+    }
+
+    // GET /api/epaper/editions/{edition}/search?q= (auth) — pages of this edition that mention the words
+    public function search(Request $request, EpaperEdition $edition)
+    {
+        $q = trim($request->validate(['q' => 'required|string|min:2|max:100'])['q']);
+        $user = $request->user();
+        abort_unless($edition->is_published || $user->is_admin, 404);
+        if (!$edition->accessFor($user)['has_access']) {
+            return response()->json(['message' => 'Subscribe to search this edition.'], 403);
+        }
+
+        // Every word must be on the page; a quoted phrase must appear as written.
+        $phrase = preg_match('/^"(.+)"$/u', $q, $m) ? [$m[1]] : null;
+        $terms = $phrase ?? array_values(array_filter(preg_split('/\s+/u', $q), fn ($w) => mb_strlen($w) >= 2));
+
+        if (!$terms) {
+            return response()->json(['query' => $q, 'searchable' => $edition->isSearchable(), 'matches' => []]);
+        }
+
+        $matches = $edition->pages()->get()->map(function ($page) use ($terms) {
+            $flat = str_replace("\n", ' ', $page->text);
+            $hits = 0;
+            foreach ($terms as $term) {
+                $count = mb_substr_count(mb_strtolower($flat), mb_strtolower($term));
+                if ($count === 0) {
+                    return null;
+                }
+                $hits += $count;
+            }
+
+            return ['page' => $page->page_number, 'hits' => $hits, 'snippet' => $this->snippet($flat, $terms[0])];
+        })->filter()->values();
+
+        return response()->json(['query' => $q, 'searchable' => $edition->isSearchable(), 'matches' => $matches]);
+    }
+
+    /** About 25 words around the first match. */
+    private function snippet(string $text, string $term): string
+    {
+        $at = mb_stripos($text, $term) ?: 0;
+        $start = max(0, $at - 110);
+        $snippet = mb_substr($text, $start, 260);
+        if ($start > 0) {
+            $snippet = '…' . preg_replace('/^\S*\s/u', '', $snippet);
+        }
+
+        return trim($start + 260 < mb_strlen($text) ? preg_replace('/\s\S*$/u', '', $snippet) . '…' : $snippet);
     }
 
     // GET /api/epaper/editions/{edition}/file (auth) — the PDF itself

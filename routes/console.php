@@ -18,3 +18,7 @@ foreach (app(SourceRegistry::class)->enabled() as $source) {
         ->withoutOverlapping()
         ->name("ingest-source:{$source}");
 }
+
+// ePaper: read any edition whose text hasn't been read yet (normally done straight
+// after upload; this catches uploads whose run was cut short) and retry failures.
+Schedule::command('epaper:index')->everyTenMinutes()->withoutOverlapping()->name('epaper-index');
