@@ -116,12 +116,15 @@ class AiClient
      * similarity alone.
      *
      * @param array<int, array{title: string, brand: string, date: ?string, text: string}> $passages
-     * @return array{relevant: int[], summary: ?string}|null
+     * The summary cites passages as [n] (their numbers here); follow_ups are questions
+     * a researcher might ask next.
+     *
+     * @return array{relevant: int[], summary: ?string, follow_ups: string[]}|null
      */
     public function rankAndSummarize(string $query, array $passages): ?array
     {
         if (empty($passages)) {
-            return ['relevant' => [], 'summary' => null];
+            return ['relevant' => [], 'summary' => null, 'follow_ups' => []];
         }
 
         $context = collect($passages)
@@ -131,10 +134,13 @@ class AiClient
         $systemPrompt = 'You are a research assistant for a Ugandan news archive. '
             . 'Decide which numbered passages genuinely help answer the user\'s question. Judge by meaning: '
             . 'a passage that only shares some words or a broad topic with the question is NOT relevant. '
-            . 'Then write exactly two neutral, factual sentences answering the question, using only the '
-            . 'relevant passages and never adding details they do not contain. '
-            . 'Respond with JSON only, in the form {"relevant": [passage numbers, most useful first], "summary": "..."}. '
-            . 'If no passage is relevant, respond {"relevant": [], "summary": null}.';
+            . 'Then answer the question in two to four neutral, factual sentences, using only the relevant passages '
+            . 'and never adding details they do not contain. End every sentence with the numbers of the passages it '
+            . 'relies on in square brackets, e.g. [3] or [0][4]. If the passages only partly answer the question, '
+            . 'say plainly what they do not cover. '
+            . 'Finally suggest up to three short follow-up questions (under 12 words each) a researcher might ask next. '
+            . 'Respond with JSON only, in the form {"relevant": [passage numbers, most useful first], "summary": "...", '
+            . '"follow_ups": ["..."]}. If no passage is relevant, respond {"relevant": [], "summary": null, "follow_ups": []}.';
         $userPrompt = "Question: \"{$query}\"\n\nPassages:\n{$context}";
 
         $raw = $this->chatJson($systemPrompt, $userPrompt);
@@ -156,7 +162,64 @@ class AiClient
             ->all();
         $summary = is_string($data['summary'] ?? null) ? trim($data['summary']) : '';
 
-        return ['relevant' => $relevant, 'summary' => $relevant && $summary !== '' ? $summary : null];
+        $followUps = collect(is_array($data['follow_ups'] ?? null) ? $data['follow_ups'] : [])
+            ->filter(fn ($q) => is_string($q) && trim($q) !== '')
+            ->map(fn ($q) => Str::limit(trim($q), 120))
+            ->take(3)
+            ->values()
+            ->all();
+
+        return [
+            'relevant'   => $relevant,
+            'summary'    => $relevant && $summary !== '' ? $summary : null,
+            'follow_ups' => $relevant ? $followUps : [],
+        ];
+    }
+
+    /**
+     * Reads a plain-language question for what to search and which filters it implies:
+     * "What did the Monitor say about coffee exports in the first half of 2025?" becomes
+     * the search "coffee exports" in Daily Monitor, 2025-01-01 to 2025-06-30. With the
+     * previous question it also turns a follow-up ("now compare with Kenya") into a
+     * question that stands alone. Returns null (never throws) when it can't.
+     *
+     * @param string[] $outlets The archive's outlet names; only these are accepted.
+     * @return array{query: string, outlet: ?string, source_type: ?string, date_from: ?string, date_to: ?string}|null
+     */
+    public function interpretQuery(string $query, ?string $previous, array $outlets, string $today): ?array
+    {
+        $systemPrompt = 'You turn a researcher\'s question about a Ugandan news archive into a search. '
+            . "Today is {$today}. The archive's sources are: " . implode(', ', $outlets) . '. '
+            . 'Return JSON only: {"query": "...", "outlet": null, "source_type": null, "date_from": null, "date_to": null}. '
+            . '"query": the subject to search for, keeping names, places and key terms but dropping the source and dates; '
+            . 'if a previous question is given and this one depends on it, make the query stand alone. '
+            . '"outlet": one source name from the list, exactly as written, only if the question names that source '
+            . '(e.g. "the Monitor" means "Daily Monitor"); otherwise null. '
+            . '"source_type": "epaper" if they ask about the printed paper or ePaper pages, "article" if web stories, else null. '
+            . '"date_from"/"date_to": YYYY-MM-DD only if the question states or clearly implies a period '
+            . '("last month", "in 2024", "the first half of 2025"); otherwise null.';
+        $userPrompt = ($previous ? "Previous question: \"{$previous}\"\n" : '') . "Question: \"{$query}\"";
+
+        $raw = $this->chatJson($systemPrompt, $userPrompt);
+        $data = $raw === null ? null : $this->decodeJson($raw);
+        if (!is_array($data) || !is_string($data['query'] ?? null) || trim($data['query']) === '') {
+            return null;
+        }
+
+        $date = fn ($v) => is_string($v) && preg_match('/^\d{4}-\d{2}-\d{2}$/', $v) && strtotime($v) ? $v : null;
+        $from = $date($data['date_from'] ?? null);
+        $to = $date($data['date_to'] ?? null);
+        if ($from && $to && $from > $to) {
+            [$from, $to] = [null, null];
+        }
+
+        return [
+            'query'       => Str::limit(trim($data['query']), 300, ''),
+            'outlet'      => in_array($data['outlet'] ?? null, $outlets, true) ? $data['outlet'] : null,
+            'source_type' => in_array($data['source_type'] ?? null, ['article', 'epaper'], true) ? $data['source_type'] : null,
+            'date_from'   => $from,
+            'date_to'     => $to,
+        ];
     }
 
     /**
@@ -323,7 +386,9 @@ class AiClient
     {
         // Same fail-fast reasoning as Ollama below: a missing summary is fine, a
         // proxy-dropped search is not. Free-tier Flash answers in ~10s.
-        $response = Http::withHeaders(['x-goog-api-key' => $this->geminiKey])
+        // "High demand" 503s usually clear within a second; one quick retry saves the answer.
+        $response = Http::retry(2, 800, fn ($e) => $e instanceof \Illuminate\Http\Client\RequestException && $e->response->status() === 503, throw: false)
+            ->withHeaders(['x-goog-api-key' => $this->geminiKey])
             ->connectTimeout(5)
             ->timeout(25)
             ->post("https://generativelanguage.googleapis.com/v1beta/models/{$this->geminiChatModel}:generateContent", [
