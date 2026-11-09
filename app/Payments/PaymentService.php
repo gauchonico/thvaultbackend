@@ -12,8 +12,10 @@ use Illuminate\Support\Str;
 
 class PaymentService
 {
-    public function __construct(private readonly PaymentGateway $gateway)
-    {
+    public function __construct(
+        private readonly PaymentGateway $gateway,
+        private readonly \App\Referrals\ReferralService $referrals,
+    ) {
     }
 
     public static function enabled(): bool
@@ -44,6 +46,8 @@ class PaymentService
     public function start(User $user, Plan|array $item, string $method, ?string $phone): array
     {
         [$show, $purchaseType] = is_array($item) ? $item : [null, null];
+        // A referred friend's first plan payment is discounted.
+        [$discount, $referralId] = $item instanceof Plan ? $this->referrals->discountFor($user, $item) : [0, null];
 
         $payment = Payment::create([
             'reference'  => 'VLT-' . Str::upper(Str::random(12)),
@@ -52,8 +56,10 @@ class PaymentService
             'show_id'    => $show?->id,
             'purchase_type' => $purchaseType,
             'amount_ugx' => $item instanceof Plan
-                ? $item->price_ugx
+                ? $item->price_ugx - $discount
                 : ($purchaseType === 'buy' ? $show->buy_price_ugx : $show->rent_price_ugx),
+            'discount_ugx' => $discount,
+            'referral_id'  => $referralId,
             'method'     => $method,
             'phone'      => $phone,
             'network'    => $phone ? UgandaPhone::network($phone) : null,
@@ -106,6 +112,7 @@ class PaymentService
                     $this->grantTitle($payment);
                 } else {
                     $payment->subscription_id = $this->activate($payment)->id;
+                    $this->referrals->onPlanPaid($payment);
                 }
             } elseif ($result['status'] === 'failed') {
                 $payment->fill(['status' => 'failed', 'failure_reason' => $result['reason'] ?? null]);

@@ -16,6 +16,8 @@ class AuthController extends Controller
             'name'     => 'required|string|max:255',
             'email'    => 'required|email|unique:users',
             'password' => 'required|string|min:8|confirmed',
+            'referral_code' => 'nullable|string|max:16',
+            'device_id'     => 'nullable|string|max:64',
         ]);
 
         $user  = User::create([
@@ -23,6 +25,9 @@ class AuthController extends Controller
             'email'    => $data['email'],
             'password' => Hash::make($data['password']),
         ]);
+
+        app(\App\Referrals\ReferralService::class)
+            ->attach($user, $data['referral_code'] ?? null, $data['device_id'] ?? null, $request->ip());
 
         $token = $user->createToken('vod-app')->plainTextToken;
 

@@ -23,8 +23,14 @@ class User extends Authenticatable
     protected $hidden = [
         'password',
         'remember_token',
+        'referral_code',
     ];
     protected $casts = ['email_verified_at' => 'datetime', 'password' => 'hashed', 'is_admin' => 'boolean'];
+
+    public function referrals()
+    {
+        return $this->hasMany(Referral::class, 'referrer_id');
+    }
 
     public function followedPartners()
     {

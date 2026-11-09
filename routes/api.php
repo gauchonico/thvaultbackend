@@ -28,6 +28,8 @@ use App\Http\Controllers\Api\PlayController;
 use App\Http\Controllers\Api\PartnerController;
 use App\Http\Controllers\Api\AdminPartnerController;
 use App\Http\Controllers\Api\AnalyticsController;
+use App\Http\Controllers\Api\ReferralController;
+use App\Http\Controllers\Api\AdminReferralController;
 
 // ─── Public routes ────────────────────────────────────────────────────────────
 Route::post('/register', [AuthController::class, 'register']);
@@ -57,6 +59,9 @@ Route::get('/partners/{partner:slug}',    [PartnerController::class, 'show']);
 // Playback heartbeats for view counts and watch time. Public, so signed-out viewers count.
 Route::post('/plays', [PlayController::class, 'heartbeat'])->middleware('throttle:120,1');
 
+// Invite links: who invited you and the welcome offer.
+Route::get('/referrals/{code}', [ReferralController::class, 'lookup'])->middleware('throttle:30,1')->where('code', '[A-Za-z0-9]{3,16}');
+
 // Payments: public config + the provider's webhook (it can't send our auth token).
 Route::get('/payments/config', [PaymentController::class, 'config']);
 Route::match(['get', 'post'], '/payments/notify/{provider}', [PaymentController::class, 'notify']);
@@ -69,6 +74,9 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::get('/me',      [AuthController::class, 'me']);
     Route::put('/me',          [AuthController::class, 'updateProfile']);
     Route::put('/me/password', [AuthController::class, 'updatePassword']);
+
+    // Refer & earn
+    Route::get('/me/referrals', [ReferralController::class, 'me']);
 
     // Following clubs and creators
     Route::get('/me/following',                       [PartnerController::class, 'following']);
@@ -181,6 +189,10 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function ()
     // Analytics and partner revenue share
     Route::get('/analytics',      [AnalyticsController::class, 'index']);
     Route::get('/revenue-share',  [AnalyticsController::class, 'revenueShare']);
+
+    // Referral programme: performance and rules
+    Route::get('/referrals',           [AdminReferralController::class, 'index']);
+    Route::put('/settings/referrals',  [AdminReferralController::class, 'updateSettings']);
 
     // Partners: clubs, creators and studios
     Route::get('/partners',               [AdminPartnerController::class, 'index']);
