@@ -29,7 +29,7 @@ class PreviewController extends Controller
         $show = Show::findOrFail($data['show_id']);
 
         // Only Freemium watching Subscribers content uses the allowance.
-        if ($user->is_admin || $show->isForSale() || $show->access_level !== 'subscribers' || $user->isPaidSubscriber()) {
+        if ($user->seesAllContent() || $show->isForSale() || $show->access_level !== 'subscribers' || $user->isPaidSubscriber()) {
             return response()->json(['counting' => false, 'seconds_left' => null]);
         }
 

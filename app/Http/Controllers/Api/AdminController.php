@@ -14,8 +14,29 @@ class AdminController extends Controller
     public function users()
     {
         return response()->json(
-            User::orderByDesc('created_at')->get(['id','name','email','is_admin','created_at'])
+            User::orderByDesc('is_admin')->orderByRaw('staff_role is null')->orderByDesc('created_at')
+                ->get(['id', 'name', 'email', 'is_admin', 'staff_role', 'created_at'])
         );
+    }
+
+    // PUT /api/admin/users/{user}/role { role: admin | editor | finance | null }
+    public function updateRole(Request $request, User $user)
+    {
+        $role = $request->validate(['role' => ['nullable', \Illuminate\Validation\Rule::in(['admin', ...User::STAFF_ROLES])]])['role'] ?? null;
+
+        if ($user->is($request->user())) {
+            return response()->json(['message' => "You can't change your own role. Ask another admin."], 422);
+        }
+        if ($user->is_admin && $role !== 'admin' && User::where('is_admin', true)->count() <= 1) {
+            return response()->json(['message' => 'There must always be at least one admin.'], 422);
+        }
+
+        $user->forceFill(['is_admin' => $role === 'admin', 'staff_role' => in_array($role, User::STAFF_ROLES, true) ? $role : null])->save();
+        // Signing them out everywhere makes the new access apply at once.
+        $user->tokens()->delete();
+        \Illuminate\Support\Facades\Log::info('Staff role changed', ['by' => $request->user()->id, 'user' => $user->id, 'role' => $role]);
+
+        return response()->json($user->only(['id', 'name', 'email', 'is_admin', 'staff_role', 'created_at', 'staff_areas']));
     }
 
     // POST /api/admin/episodes/{showId}

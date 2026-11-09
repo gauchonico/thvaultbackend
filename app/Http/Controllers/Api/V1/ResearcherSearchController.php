@@ -103,7 +103,7 @@ class ResearcherSearchController extends Controller
         }
 
         // ePaper pages are ours: a subscriber reads them in full. Other paywalled outlets stay teasers.
-        $readsEpaper = $request->user()->is_admin || $request->user()->isPaidSubscriber();
+        $readsEpaper = $request->user()->seesAllContent() || $request->user()->isPaidSubscriber();
         $results = $kept->map(fn ($item) => $this->formatResult($item['chunk'], $item['score'], $readsEpaper))->values();
 
         return response()->json([

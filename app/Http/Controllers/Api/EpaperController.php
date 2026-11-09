@@ -69,7 +69,7 @@ class EpaperController extends Controller
     public function edition(EpaperEdition $edition)
     {
         $user = auth('sanctum')->user();
-        abort_unless($edition->is_published || $user?->is_admin, 404);
+        abort_unless($edition->is_published || $user?->seesAllContent(), 404);
 
         $edition->load('publication');
         $edition->setAttribute('access', $edition->accessFor($user));
@@ -96,7 +96,7 @@ class EpaperController extends Controller
     {
         $q = trim($request->validate(['q' => 'required|string|min:2|max:100'])['q']);
         $user = $request->user();
-        abort_unless($edition->is_published || $user->is_admin, 404);
+        abort_unless($edition->is_published || $user->seesAllContent(), 404);
         if (!$edition->accessFor($user)['has_access']) {
             return response()->json(['message' => 'Subscribe to search this edition.'], 403);
         }
@@ -143,7 +143,7 @@ class EpaperController extends Controller
     public function file(Request $request, EpaperEdition $edition)
     {
         $user = $request->user();
-        abort_unless($edition->is_published || $user->is_admin, 404);
+        abort_unless($edition->is_published || $user->seesAllContent(), 404);
 
         $access = $edition->accessFor($user);
         if (!$access['has_access']) {

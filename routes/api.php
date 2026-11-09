@@ -117,34 +117,14 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/search', [ResearcherSearchController::class, 'search']);
         Route::get('/outlets', [ResearcherSearchController::class, 'outlets']);
     });
-
-    // Admin routes (add IsAdmin middleware later)
-
-
 });
 
-// Admin routes
-Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function () {
-    Route::get('/users',                          [AdminController::class, 'users']);
+// ─── Staff console ───────────────────────────────────────────────────────────
+// Each group lists the staff roles that may use it; admins can use everything.
+
+// Editors (and admins): shows, podcasts, ePaper, channels, home page and ads
+Route::middleware(['auth:sanctum', 'staff:editor'])->prefix('admin')->group(function () {
     Route::get('/video-meta',                     [VideoMetaController::class, 'show']);
-
-    // Plans and Freemium settings
-    Route::get('/plans',                      [AdminPlanController::class, 'index']);
-    Route::post('/plans',                     [AdminPlanController::class, 'store']);
-    Route::put('/plans/reorder',              [AdminPlanController::class, 'reorder']);
-    Route::put('/plans/{plan}',               [AdminPlanController::class, 'update']);
-    Route::get('/settings/freemium',          [AdminPlanController::class, 'freemium']);
-    Route::put('/settings/freemium',          [AdminPlanController::class, 'updateFreemium']);
-
-    // Subscribers and payments
-    Route::get('/subscriptions/summary',              [AdminSubscriptionController::class, 'summary']);
-    Route::get('/subscriptions',                      [AdminSubscriptionController::class, 'index']);
-    Route::post('/subscriptions/grant',               [AdminSubscriptionController::class, 'grant']);
-    Route::post('/subscriptions/{subscription}/extend', [AdminSubscriptionController::class, 'extend']);
-    Route::put('/subscriptions/{subscription}',       [AdminSubscriptionController::class, 'update']);
-    Route::get('/payments',                           [AdminSubscriptionController::class, 'payments']);
-    Route::get('/sales',                              [AdminSubscriptionController::class, 'sales']);
-    Route::post('/payments/{payment}/refresh',        [AdminSubscriptionController::class, 'refreshPayment']);
     Route::post('/episodes/{showId}',             [AdminController::class, 'addEpisode']);
     Route::put('/episodes/{episode}',             [AdminController::class, 'updateEpisode']);
     Route::delete('/episodes/{episode}',          [AdminController::class, 'deleteEpisode']);
@@ -161,48 +141,27 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function ()
     Route::delete('/genres/{genre}', [GenreController::class, 'destroy']);
     Route::post('/genres/{genre}/attach', [GenreController::class, 'attachShow']);
     Route::post('/genres/{genre}/detach', [GenreController::class, 'detachShow']);
-
     Route::get('/tags',  [TagController::class, 'index']);
     Route::post('/tags', [TagController::class, 'store']);
     Route::delete('/tags/{tag}', [TagController::class, 'destroy']);
     Route::post('/tags/{tag}/attach', [TagController::class, 'attachShow']);
     Route::post('/tags/{tag}/detach', [TagController::class, 'detachShow']);
-
     Route::get('/channels',            [ChannelController::class, 'index']);
     Route::post('/channels',           [ChannelController::class, 'store']);
     Route::put('/channels/{channel}',  [ChannelController::class, 'update']);
     Route::delete('/channels/{channel}', [ChannelController::class, 'destroy']);
-
     Route::get('/promo-cards',               [PromoCardController::class, 'index']);
     Route::post('/promo-cards',              [PromoCardController::class, 'store']);
     Route::put('/promo-cards/{promoCard}',   [PromoCardController::class, 'update']);
     Route::delete('/promo-cards/{promoCard}', [PromoCardController::class, 'destroy']);
-
     Route::get('/ads',            [AdController::class, 'index']);
     Route::post('/ads',           [AdController::class, 'store']);
     Route::put('/ads/{ad}',       [AdController::class, 'update']);
     Route::delete('/ads/{ad}',    [AdController::class, 'destroy']);
-
     Route::get('/release-notes',                    [ReleaseNoteController::class, 'index']);
     Route::post('/release-notes',                   [ReleaseNoteController::class, 'store']);
     Route::put('/release-notes/{releaseNote}',      [ReleaseNoteController::class, 'update']);
     Route::delete('/release-notes/{releaseNote}',   [ReleaseNoteController::class, 'destroy']);
-
-    // Analytics and partner revenue share
-    Route::get('/analytics',      [AnalyticsController::class, 'index']);
-    Route::get('/revenue-share',  [AnalyticsController::class, 'revenueShare']);
-
-    // Referral programme: performance and rules
-    Route::get('/referrals',           [AdminReferralController::class, 'index']);
-    Route::put('/settings/referrals',  [AdminReferralController::class, 'updateSettings']);
-
-    // Partners: clubs, creators and studios
-    Route::get('/partners',               [AdminPartnerController::class, 'index']);
-    Route::post('/partners',              [AdminPartnerController::class, 'store']);
-    Route::put('/partners/{partner}',     [AdminPartnerController::class, 'update']);
-    Route::delete('/partners/{partner}',  [AdminPartnerController::class, 'destroy']);
-
-    // ePaper titles, editions and chunked PDF uploads
     Route::get('/epaper/publications',                   [AdminEpaperController::class, 'publications']);
     Route::post('/epaper/publications',                  [AdminEpaperController::class, 'storePublication']);
     Route::put('/epaper/publications/{publication}',     [AdminEpaperController::class, 'updatePublication']);
@@ -215,4 +174,40 @@ Route::middleware(['auth:sanctum', 'admin'])->prefix('admin')->group(function ()
     Route::post('/epaper/uploads',                       [AdminEpaperController::class, 'startUpload']);
     Route::post('/epaper/uploads/{uploadId}/chunks',     [AdminEpaperController::class, 'uploadChunk']);
     Route::delete('/epaper/uploads/{uploadId}',          [AdminEpaperController::class, 'cancelUpload']);
+});
+
+// Editors and Analyst / Finance: content analytics, and the partner list for show forms
+Route::middleware(['auth:sanctum', 'staff:editor,finance'])->prefix('admin')->group(function () {
+    Route::get('/analytics',      [AnalyticsController::class, 'index']);
+    Route::get('/partners',               [AdminPartnerController::class, 'index']);
+});
+
+// Analyst / Finance (and admins): plans, subscribers, payments, referrals, partners and revenue share
+Route::middleware(['auth:sanctum', 'staff:finance'])->prefix('admin')->group(function () {
+    Route::get('/plans',                      [AdminPlanController::class, 'index']);
+    Route::post('/plans',                     [AdminPlanController::class, 'store']);
+    Route::put('/plans/reorder',              [AdminPlanController::class, 'reorder']);
+    Route::put('/plans/{plan}',               [AdminPlanController::class, 'update']);
+    Route::get('/settings/freemium',          [AdminPlanController::class, 'freemium']);
+    Route::put('/settings/freemium',          [AdminPlanController::class, 'updateFreemium']);
+    Route::get('/subscriptions/summary',              [AdminSubscriptionController::class, 'summary']);
+    Route::get('/subscriptions',                      [AdminSubscriptionController::class, 'index']);
+    Route::post('/subscriptions/grant',               [AdminSubscriptionController::class, 'grant']);
+    Route::post('/subscriptions/{subscription}/extend', [AdminSubscriptionController::class, 'extend']);
+    Route::put('/subscriptions/{subscription}',       [AdminSubscriptionController::class, 'update']);
+    Route::get('/payments',                           [AdminSubscriptionController::class, 'payments']);
+    Route::get('/sales',                              [AdminSubscriptionController::class, 'sales']);
+    Route::post('/payments/{payment}/refresh',        [AdminSubscriptionController::class, 'refreshPayment']);
+    Route::get('/revenue-share',  [AnalyticsController::class, 'revenueShare']);
+    Route::get('/referrals',           [AdminReferralController::class, 'index']);
+    Route::put('/settings/referrals',  [AdminReferralController::class, 'updateSettings']);
+    Route::post('/partners',              [AdminPartnerController::class, 'store']);
+    Route::put('/partners/{partner}',     [AdminPartnerController::class, 'update']);
+    Route::delete('/partners/{partner}',  [AdminPartnerController::class, 'destroy']);
+});
+
+// Admins only: user accounts and staff roles
+Route::middleware(['auth:sanctum', 'staff'])->prefix('admin')->group(function () {
+    Route::get('/users',                          [AdminController::class, 'users']);
+    Route::put('/users/{user}/role',             [AdminController::class, 'updateRole']);
 });

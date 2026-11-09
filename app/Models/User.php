@@ -27,6 +27,45 @@ class User extends Authenticatable
     ];
     protected $casts = ['email_verified_at' => 'datetime', 'password' => 'hashed', 'is_admin' => 'boolean'];
 
+    protected $appends = ['staff_areas'];
+
+    public const STAFF_ROLES = ['editor', 'finance'];
+
+    /**
+     * Parts of the staff console each role can open. The API enforces the same split
+     * (routes/api.php); this tells the console which tabs to show.
+     */
+    public const STAFF_AREAS = [
+        'editor'  => ['analytics', 'content', 'epaper', 'home', 'ads'],
+        'finance' => ['analytics', 'revenue', 'partners', 'subscriptions', 'plans', 'referrals'],
+    ];
+
+    /** Admins pass every check; other staff only their own role's. */
+    public function hasStaffRole(string ...$roles): bool
+    {
+        return $this->is_admin || ($this->staff_role !== null && in_array($this->staff_role, $roles, true));
+    }
+
+    public function isStaff(): bool
+    {
+        return $this->is_admin || $this->staff_role !== null;
+    }
+
+    /** Editors check unpublished and paid content before it goes out; admins see everything. */
+    public function seesAllContent(): bool
+    {
+        return $this->hasStaffRole('editor');
+    }
+
+    public function getStaffAreasAttribute(): array
+    {
+        if ($this->is_admin) {
+            return array_values(array_unique(array_merge(['users'], ...array_values(self::STAFF_AREAS))));
+        }
+
+        return self::STAFF_AREAS[$this->staff_role] ?? [];
+    }
+
     public function referrals()
     {
         return $this->hasMany(Referral::class, 'referrer_id');

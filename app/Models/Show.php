@@ -51,7 +51,7 @@ class Show extends Model
             return;
         }
 
-        $isAdmin = (bool) $user?->is_admin;
+        $isAdmin = (bool) $user?->seesAllContent();
         $isPaid = $user && !$isAdmin && $shows->contains(fn ($s) => !$s->isForSale() && $s->access_level === 'subscribers')
             ? $user->isPaidSubscriber()
             : false;

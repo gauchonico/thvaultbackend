@@ -65,7 +65,7 @@ class EpaperEdition extends Model
         if (!$user) {
             return ['has_access' => false, 'reason' => 'login'];
         }
-        if ($user->is_admin || $this->access_level === 'free' || $user->isPaidSubscriber()) {
+        if ($user->seesAllContent() || $this->access_level === 'free' || $user->isPaidSubscriber()) {
             return ['has_access' => true, 'reason' => null];
         }
 
