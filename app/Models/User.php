@@ -25,7 +25,7 @@ class User extends Authenticatable
         'remember_token',
         'referral_code',
     ];
-    protected $casts = ['email_verified_at' => 'datetime', 'password' => 'hashed', 'is_admin' => 'boolean'];
+    protected $casts = ['email_verified_at' => 'datetime', 'password' => 'hashed', 'is_admin' => 'boolean', 'research_prefs' => 'array'];
 
     protected $appends = ['staff_areas'];
 

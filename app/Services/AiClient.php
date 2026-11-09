@@ -137,19 +137,12 @@ class AiClient
             . 'If no passage is relevant, respond {"relevant": [], "summary": null}.';
         $userPrompt = "Question: \"{$query}\"\n\nPassages:\n{$context}";
 
-        try {
-            $raw = match ($this->provider) {
-                'ollama' => $this->chatOllama($systemPrompt, $userPrompt, true),
-                'gemini' => $this->chatGemini($systemPrompt, $userPrompt, true),
-                default  => $this->chatOpenAi($systemPrompt, $userPrompt, true),
-            };
-        } catch (\Throwable $e) {
-            report($e);
+        $raw = $this->chatJson($systemPrompt, $userPrompt);
+        if ($raw === null) {
             return null;
         }
 
-        // Some models wrap JSON in a ```json fence despite being asked not to.
-        $data = json_decode(preg_replace('/^\s*```(?:json)?|```\s*$/', '', (string) $raw), true);
+        $data = $this->decodeJson($raw);
         if (!is_array($data) || !is_array($data['relevant'] ?? null)) {
             report(new RuntimeException('Research ranking returned unusable output: ' . Str::limit((string) $raw, 300)));
             return null;
@@ -164,6 +157,71 @@ class AiClient
         $summary = is_string($data['summary'] ?? null) ? trim($data['summary']) : '';
 
         return ['relevant' => $relevant, 'summary' => $relevant && $summary !== '' ? $summary : null];
+    }
+
+    /**
+     * For the portal's Top 5: one plain sentence per story saying what it reports,
+     * and which of the given topics it is really about. Returns
+     * [index => ['line' => ..., 'topics' => [...]]] for the stories it managed; never throws.
+     *
+     * @param array<int, array{title: string, text: string}> $stories
+     * @param array<string, string> $topics slug => description
+     * @return array<int, array{line: string, topics: string[]}>
+     */
+    public function storyNotes(array $stories, array $topics): array
+    {
+        if (empty($stories)) {
+            return [];
+        }
+
+        $context = collect($stories)
+            ->map(fn ($s, $i) => "[{$i}] {$s['title']}\n{$s['text']}")
+            ->implode("\n\n");
+        $topicList = collect($topics)->map(fn ($d, $slug) => "{$slug}: {$d}")->implode("\n");
+
+        $systemPrompt = 'You prepare a news digest read by researchers, lawyers and traders. For each numbered story: '
+            . 'write one neutral, factual sentence of at most 22 words saying what it reports, using only facts in the text (when the text covers several stories, describe the one the title names); '
+            . 'and list the topic slugs (from the list given) that the story is mainly about, at most two, or none if no topic fits. '
+            . 'Respond with JSON only, in the form {"stories": {"0": {"line": "...", "topics": ["slug"]}}}.';
+
+        $raw = $this->chatJson($systemPrompt, "Topics:\n{$topicList}\n\nStories:\n{$context}");
+        $notes = $raw === null ? null : ($this->decodeJson($raw)['stories'] ?? null);
+        if (!is_array($notes)) {
+            return [];
+        }
+
+        $out = [];
+        foreach ($notes as $i => $note) {
+            $line = is_array($note) && is_string($note['line'] ?? null) ? trim($note['line']) : '';
+            if (!is_numeric($i) || !isset($stories[(int) $i]) || $line === '') continue;
+
+            $out[(int) $i] = [
+                'line'   => $line,
+                'topics' => array_values(array_intersect((array) ($note['topics'] ?? []), array_keys($topics))),
+            ];
+        }
+
+        return $out;
+    }
+
+    private function chatJson(string $systemPrompt, string $userPrompt): ?string
+    {
+        try {
+            return match ($this->provider) {
+                'ollama' => $this->chatOllama($systemPrompt, $userPrompt, true),
+                'gemini' => $this->chatGemini($systemPrompt, $userPrompt, true),
+                default  => $this->chatOpenAi($systemPrompt, $userPrompt, true),
+            };
+        } catch (\Throwable $e) {
+            report($e);
+            return null;
+        }
+    }
+
+    private function decodeJson(string $raw): mixed
+    {
+        // Some models wrap JSON in a ```json fence despite being asked not to.
+        return json_decode(preg_replace('/^\s*```(?:json)?|```\s*$/', '', $raw), true);
     }
 
     // ─── OpenAI ─────────────────────────────────────────────────────────────
@@ -273,7 +331,7 @@ class AiClient
                 'contents' => [['role' => 'user', 'parts' => [['text' => $userPrompt]]]],
                 'generationConfig' => [
                     'temperature' => 0.2,
-                    'maxOutputTokens' => $json ? 800 : 400,
+                    'maxOutputTokens' => $json ? 2000 : 400,
                     ...($json ? ['responseMimeType' => 'application/json'] : []),
                 ],
             ]);

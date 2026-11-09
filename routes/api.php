@@ -11,6 +11,7 @@ use App\Http\Controllers\Api\GenreController;
 use App\Http\Controllers\Api\TagController;
 use App\Http\Controllers\Api\ChannelController;
 use App\Http\Controllers\Api\PromoCardController;
+use App\Http\Controllers\Api\V1\ResearcherHomeController;
 use App\Http\Controllers\Api\V1\ResearcherSearchController;
 use App\Http\Controllers\Api\PlanController;
 use App\Http\Controllers\Api\SubscriptionController;
@@ -116,6 +117,10 @@ Route::middleware('auth:sanctum')->group(function () {
     Route::prefix('v1/researcher')->group(function () {
         Route::post('/search', [ResearcherSearchController::class, 'search']);
         Route::get('/outlets', [ResearcherSearchController::class, 'outlets']);
+        Route::get('/prefs',    [ResearcherHomeController::class, 'prefs']);
+        Route::put('/prefs',    [ResearcherHomeController::class, 'updatePrefs']);
+        Route::get('/digest',   [ResearcherHomeController::class, 'digest'])->middleware('throttle:60,1');
+        Route::get('/editions', [ResearcherHomeController::class, 'editions']);
     });
 });
 

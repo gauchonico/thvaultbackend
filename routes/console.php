@@ -22,3 +22,7 @@ foreach (app(SourceRegistry::class)->enabled() as $source) {
 // ePaper: read any edition whose text hasn't been read yet (normally done straight
 // after upload; this catches uploads whose run was cut short) and retry failures.
 Schedule::command('epaper:index')->everyTenMinutes()->withoutOverlapping()->name('epaper-index');
+
+// Researcher Portal Top 5: refresh each topic's stories as news comes in. AI one-liners
+// are remembered per story, so only new stories cost anything.
+Schedule::command('research:digest')->hourlyAt(20)->withoutOverlapping()->name('research-digest');
