@@ -56,7 +56,8 @@ class EpaperSource implements ContentSource
                         'issue_date' => $edition->issue_date->format('Y-m-d'),
                         'publication_slug' => $edition->publication->slug,
                     ],
-                    metadata: ['cover' => $edition->cover, 'edition_title' => $edition->title],
+                    // ocr: read off a scanned page, so a word may be misread.
+                    metadata: ['cover' => $edition->cover, 'edition_title' => $edition->title, 'ocr' => $page->source === 'ocr'],
                 );
             }
         }

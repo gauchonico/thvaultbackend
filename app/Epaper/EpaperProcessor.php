@@ -19,6 +19,7 @@ class EpaperProcessor
         private readonly EpaperTextExtractor $extractor,
         private readonly SearchIndexer $indexer,
         private readonly AiClient $ai,
+        private readonly EpaperOcr $ocr,
     ) {
     }
 
@@ -51,6 +52,26 @@ class EpaperProcessor
                     'word_count'        => str_word_count($text),
                 ]);
             }
+        }
+        if ($pages && $edition->page_count !== count($pages)) {
+            $edition->update(['page_count' => count($pages)]);
+        }
+
+        // A scanned paper: its pages are read by OCR in the background (epaper:index).
+        if ($this->ocr->isScanned($pages)) {
+            if (!$this->ocr->available()) {
+                $edition->update(['text_status' => 'no_text', 'text_pages' => 0,
+                    'text_error' => 'These pages are scanned images. Reading them (OCR) needs the Gemini AI provider.']);
+                $this->syncIndex($edition->fresh(), $indexNow);
+                return;
+            }
+
+            $edition->update([
+                'text_status' => 'ocr', 'text_pages' => 0, 'text_error' => null, 'text_indexed_at' => null,
+                'ocr_pages_total' => count($this->ocr->pendingPages($edition->fresh())), 'ocr_pages_done' => 0,
+            ]);
+            $this->removeFromIndex($edition->id);
+            return;
         }
 
         $withText = $edition->pages()->where('word_count', '>=', EpaperSource::MIN_WORDS)->count();

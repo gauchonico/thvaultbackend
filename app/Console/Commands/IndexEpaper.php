@@ -18,13 +18,13 @@ class IndexEpaper extends Command
 
     protected $description = 'Read ePaper PDFs\' text for reader search and the Researcher Portal';
 
-    public function handle(EpaperProcessor $processor, \App\Services\AiClient $ai): int
+    public function handle(EpaperProcessor $processor, \App\Services\AiClient $ai, \App\Epaper\EpaperOcr $ocr): int
     {
         $editions = match (true) {
             (bool) $this->argument('edition') => EpaperEdition::whereKey($this->argument('edition'))->get(),
             (bool) $this->option('all') => EpaperEdition::orderByDesc('issue_date')->get(),
             default => EpaperEdition::where(fn ($q) => $q
-                ->where('text_status', 'pending')
+                ->whereIn('text_status', ['pending', 'ocr'])
                 // A run that died mid-way (deploy, timeout) is picked up again.
                 ->orWhere(fn ($q) => $q->where('text_status', 'processing')->where('updated_at', '<', now()->subMinutes(30)))
                 // Read, published, and waiting for (or retrying) the Researcher Portal.
@@ -40,9 +40,17 @@ class IndexEpaper extends Command
         foreach ($editions as $edition) {
             $edition->loadMissing('publication');
             $this->line("{$edition->publication->name} {$edition->issue_date->format('Y-m-d')} (#{$edition->id})…");
-            $edition->text_status === 'done' && !$this->option('all') && !$this->argument('edition')
-                ? $processor->syncIndex($edition)
-                : $processor->process($edition);
+            if ($edition->text_status === 'ocr' && !$this->option('all')) {
+                // Scanned: read the next batch of pages; index once they're all read.
+                $this->line("  OCR: {$edition->ocr_pages_done} of {$edition->ocr_pages_total} pages read so far");
+                if ($ocr->run($edition, $this->ocrSeconds($editions->count()))) {
+                    $processor->syncIndex($edition->fresh());
+                }
+            } else {
+                $edition->text_status === 'done' && !$this->option('all') && !$this->argument('edition')
+                    ? $processor->syncIndex($edition)
+                    : $processor->process($edition);
+            }
             $edition->refresh();
             $this->info("  {$edition->text_status}: {$edition->text_pages} pages with text" . ($edition->text_error ? " — {$edition->text_error}" : ''));
         }
@@ -52,5 +60,11 @@ class IndexEpaper extends Command
         }
 
         return self::SUCCESS;
+    }
+
+    /** Leave room in the ten-minute schedule for the other editions in this run. */
+    private function ocrSeconds(int $editions): int
+    {
+        return (int) max(60, 480 / max(1, $editions));
     }
 }

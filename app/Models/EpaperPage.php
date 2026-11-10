@@ -6,7 +6,7 @@ use Illuminate\Database\Eloquent\Model;
 
 class EpaperPage extends Model
 {
-    protected $fillable = ['epaper_edition_id', 'page_number', 'text', 'word_count'];
+    protected $fillable = ['epaper_edition_id', 'page_number', 'text', 'word_count', 'source'];
 
     protected $casts = ['page_number' => 'integer', 'word_count' => 'integer'];
 

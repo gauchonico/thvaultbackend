@@ -3,6 +3,7 @@
 namespace App\Services;
 
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use RuntimeException;
 
@@ -28,6 +29,7 @@ class AiClient
     private string $geminiEmbeddingModel;
     private string $geminiChatModel;
     private int $geminiDimensions;
+    private string $geminiOcrModel;
 
     // Ollama
     private string $ollamaBaseUrl;
@@ -46,6 +48,7 @@ class AiClient
         $this->geminiEmbeddingModel = (string) config('services.gemini.embedding_model', 'gemini-embedding-001');
         $this->geminiChatModel = (string) config('services.gemini.chat_model', 'gemini-flash-lite-latest');
         $this->geminiDimensions = (int) config('services.gemini.dimensions', 768);
+        $this->geminiOcrModel = (string) config('services.gemini.ocr_model', $this->geminiChatModel);
 
         $this->ollamaBaseUrl = rtrim((string) config('services.ollama.base_url', 'http://localhost:11434'), '/');
         $this->ollamaEmbeddingModel = (string) config('services.ollama.embedding_model', 'nomic-embed-text');
@@ -174,6 +177,109 @@ class AiClient
             'summary'    => $relevant && $summary !== '' ? $summary : null,
             'follow_ups' => $relevant ? $followUps : [],
         ];
+    }
+
+    // ─── OCR (scanned ePaper pages) ──────────────────────────────────────────
+
+    /** Only Gemini reads PDFs page by page; other providers leave scanned editions unsearchable. */
+    public function canOcr(): bool
+    {
+        return $this->provider === 'gemini' && $this->geminiKey !== '';
+    }
+
+    /**
+     * Uploads a PDF to Gemini's file store once, so each page can be read without
+     * sending the whole paper again. Gemini deletes it after 48 hours.
+     *
+     * @return array{uri: string, expires_at: string}
+     */
+    public function uploadPdf(string $contents, string $name): array
+    {
+        $start = Http::withHeaders([
+            'x-goog-api-key' => $this->geminiKey,
+            'X-Goog-Upload-Protocol' => 'resumable',
+            'X-Goog-Upload-Command' => 'start',
+            'X-Goog-Upload-Header-Content-Length' => (string) strlen($contents),
+            'X-Goog-Upload-Header-Content-Type' => 'application/pdf',
+        ])->connectTimeout(10)->timeout(30)
+            ->post('https://generativelanguage.googleapis.com/upload/v1beta/files', ['file' => ['display_name' => $name]]);
+
+        $uploadUrl = $start->header('X-Goog-Upload-URL');
+        if ($start->failed() || !$uploadUrl) {
+            throw new RuntimeException('Gemini file upload could not start: ' . Str::limit($start->body(), 300));
+        }
+
+        $done = Http::withHeaders([
+            'X-Goog-Upload-Offset' => '0',
+            'X-Goog-Upload-Command' => 'upload, finalize',
+        ])->connectTimeout(10)->timeout(300)
+            ->withBody($contents, 'application/pdf')
+            ->post($uploadUrl);
+
+        $file = $done->json('file');
+        if ($done->failed() || empty($file['uri'])) {
+            throw new RuntimeException('Gemini file upload failed: ' . Str::limit($done->body(), 300));
+        }
+
+        // Large PDFs are processed for a few seconds before they can be used.
+        for ($i = 0; ($file['state'] ?? 'ACTIVE') === 'PROCESSING' && $i < 30; $i++) {
+            sleep(2);
+            $file = Http::withHeaders(['x-goog-api-key' => $this->geminiKey])->timeout(15)
+                ->get("https://generativelanguage.googleapis.com/v1beta/{$file['name']}")->json() ?? $file;
+        }
+        if (($file['state'] ?? 'ACTIVE') !== 'ACTIVE') {
+            throw new RuntimeException('Gemini could not process the PDF: ' . ($file['error']['message'] ?? $file['state']));
+        }
+
+        return ['uri' => $file['uri'], 'expires_at' => $file['expirationTime'] ?? now()->addHours(47)->toIso8601String()];
+    }
+
+    /**
+     * The printed words on one page of an uploaded PDF, article by article. Returns ''
+     * for a page with no text (a photo or advert). Throws when the request fails, so
+     * the page is tried again later rather than saved empty.
+     */
+    public function ocrPage(string $fileUri, int $page, int $pageCount): string
+    {
+        $prompt = "Transcribe the printed text on page {$page} of this {$pageCount}-page newspaper PDF, and only that page. "
+            . 'Go article by article in reading order: each headline on its own line, then the story text as plain paragraphs. '
+            . 'Join words hyphenated across column lines. Include everything printed: captions, front-page teasers, '
+            . 'and adverts, tenders, public and legal notices in full (researchers search those too). '
+            . 'Skip only page numbers and the running header. '
+            . 'Copy the text exactly; never summarise, translate or guess. Write [illegible] where print cannot be read. '
+            . 'Plain text only, no markdown. If the page has no readable text, reply exactly NO_TEXT.';
+
+        $response = Http::retry(2, 1500, fn ($e) => $e instanceof \Illuminate\Http\Client\RequestException && in_array($e->response->status(), [429, 500, 503], true), throw: false)
+            ->withHeaders(['x-goog-api-key' => $this->geminiKey])
+            ->connectTimeout(10)
+            ->timeout(180)
+            ->post("https://generativelanguage.googleapis.com/v1beta/models/{$this->geminiOcrModel}:generateContent", [
+                'contents' => [['role' => 'user', 'parts' => [
+                    ['file_data' => ['mime_type' => 'application/pdf', 'file_uri' => $fileUri]],
+                    ['text' => $prompt],
+                ]]],
+                'generationConfig' => ['temperature' => 0, 'maxOutputTokens' => 16000],
+            ]);
+
+        if ($response->failed()) {
+            throw new RuntimeException("OCR of page {$page} failed: " . Str::limit($response->body(), 300));
+        }
+
+        $text = collect($response->json('candidates.0.content.parts', []))->pluck('text')->filter()->implode('');
+        $finish = $response->json('candidates.0.finishReason');
+        // Usage per page, to check OCR spend against the budget.
+        Log::info('ePaper OCR page', ['page' => $page, 'finish' => $finish, 'usage' => $response->json('usageMetadata')]);
+
+        if (trim($text) === '' && $finish !== 'STOP') {
+            // Blocked (e.g. RECITATION) or cut off before any text: try again later, don't save it blank.
+            throw new RuntimeException("OCR of page {$page} returned no text ({$finish}).");
+        }
+
+        // Models sometimes format anyway: drop code fences, # headings and **bold** markers.
+        $text = preg_replace(['/^```\w*\n?|```$/m', '/^#{1,6}\s+/m', '/\*\*(.+?)\*\*/s', '/^\s*[-*]\s+(?=\S)/m'], ['', '', '$1', ''], trim($text));
+        $text = trim($text);
+
+        return $text === 'NO_TEXT' ? '' : $text;
     }
 
     /**

@@ -16,7 +16,7 @@ use Tests\TestCase;
 
 class EpaperTextTest extends TestCase
 {
-    use RefreshDatabase;
+    use RefreshDatabase, \Tests\MakesPdfs;
 
     private EpaperEdition $edition;
 
@@ -24,7 +24,8 @@ class EpaperTextTest extends TestCase
     {
         parent::setUp();
         Storage::fake('public');
-        config(['services.embeddings.dimensions' => 3, 'services.researcher.synthesis_enabled' => false]);
+        // No OCR-capable provider here: scanned pages stay unread (EpaperOcrTest covers OCR).
+        config(['services.embeddings.provider' => 'fake', 'services.embeddings.dimensions' => 3, 'services.researcher.synthesis_enabled' => false]);
 
         // Fake "embeddings" that point towards whichever of three topics a passage names.
         $this->app->instance(AiClient::class, new class extends AiClient {
@@ -50,36 +51,6 @@ class EpaperTextTest extends TestCase
             'publication_id' => $publication->id, 'issue_date' => '2026-11-03', 'file_path' => 'epaper/test.pdf',
             'page_count' => 3, 'access_level' => 'subscribers', 'is_published' => true,
         ]);
-    }
-
-    /** A real PDF with one line of Helvetica text per page. */
-    private function pdf(array $pages): string
-    {
-        $objects = ['<< /Type /Catalog /Pages 2 0 R >>', null, '<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>'];
-        $kids = [];
-        foreach ($pages as $text) {
-            $lines = array_map(fn ($l) => '(' . addcslashes($l, '()\\') . ') Tj T*', str_split($text, 90));
-            $stream = "BT /F1 9 Tf 12 TL 30 800 Td " . implode(' ', $lines) . ' ET';
-            $objects[] = '<< /Length ' . strlen($stream) . " >>\nstream\n{$stream}\nendstream";
-            $contentId = count($objects);
-            $objects[] = "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Resources << /Font << /F1 3 0 R >> >> /Contents {$contentId} 0 R >>";
-            $kids[] = count($objects) . ' 0 R';
-        }
-        $objects[1] = '<< /Type /Pages /Kids [' . implode(' ', $kids) . '] /Count ' . count($kids) . ' >>';
-
-        $pdf = "%PDF-1.4\n";
-        $offsets = [];
-        foreach ($objects as $i => $body) {
-            $offsets[] = strlen($pdf);
-            $pdf .= ($i + 1) . " 0 obj\n{$body}\nendobj\n";
-        }
-        $xref = strlen($pdf);
-        $pdf .= "xref\n0 " . (count($objects) + 1) . "\n0000000000 65535 f \n";
-        foreach ($offsets as $o) {
-            $pdf .= sprintf("%010d 00000 n \n", $o);
-        }
-
-        return $pdf . "trailer\n<< /Size " . (count($objects) + 1) . " /Root 1 0 R >>\nstartxref\n{$xref}\n%%EOF";
     }
 
     private function subscriber(): User
@@ -172,7 +143,7 @@ class EpaperTextTest extends TestCase
         $this->assertSame("BY SIMON EMWAMU\nThe thick tree cover\nAt least 523 ? people. Plan B is ready. Vitamin C and government", $clean);
     }
 
-    public function test_a_scanned_paper_is_marked_as_having_no_text(): void
+    public function test_without_ocr_a_scanned_paper_is_marked_as_having_no_text(): void
     {
         Storage::disk('public')->put('epaper/test.pdf', $this->pdf(['', '']));
         app(EpaperProcessor::class)->process($this->edition);

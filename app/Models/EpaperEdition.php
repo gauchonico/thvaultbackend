@@ -12,6 +12,7 @@ class EpaperEdition extends Model
     protected $fillable = [
         'publication_id', 'issue_date', 'title', 'cover', 'file_path', 'file_size',
         'page_count', 'access_level', 'is_published', 'text_status', 'text_pages', 'text_error', 'text_indexed_at',
+        'ocr_pages_total', 'ocr_pages_done', 'ocr_file_uri', 'ocr_file_expires_at',
     ];
 
     protected $casts = [
@@ -21,10 +22,13 @@ class EpaperEdition extends Model
         'is_published' => 'boolean',
         'text_pages'   => 'integer',
         'text_indexed_at' => 'datetime',
+        'ocr_pages_total' => 'integer',
+        'ocr_pages_done' => 'integer',
+        'ocr_file_expires_at' => 'datetime',
     ];
 
     // The PDF is only ever streamed through the API (after an access check), never linked.
-    protected $hidden = ['file_path'];
+    protected $hidden = ['file_path', 'ocr_file_uri', 'ocr_file_expires_at'];
 
     /** Disk for edition PDFs. Point EPAPER_DISK at a private bucket to keep them off the public one. */
     public static function disk(): string
