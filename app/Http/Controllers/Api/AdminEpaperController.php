@@ -3,6 +3,7 @@
 namespace App\Http\Controllers\Api;
 
 use App\Epaper\EpaperProcessor;
+use App\Http\Controllers\Concerns\ChunkedUploads;
 use App\Http\Controllers\Controller;
 use App\Jobs\ProcessEpaperEdition;
 use App\Models\EpaperEdition;
@@ -22,6 +23,8 @@ use Illuminate\Validation\Rule;
  */
 class AdminEpaperController extends Controller
 {
+    use ChunkedUploads;
+
     // ─── Publications ─────────────────────────────────────────────────────────
 
     // GET /api/admin/epaper/publications
@@ -259,67 +262,22 @@ class AdminEpaperController extends Controller
      */
     private function assemble(string $uploadId, int $totalChunks, int $publicationId, string $issueDate): array|string
     {
-        $disk = Storage::disk(EpaperEdition::disk());
-        $dir = $this->uploadDir($uploadId);
+        $slug = Publication::whereKey($publicationId)->value('slug') ?? 'paper';
+        $path = "epaper/$slug/$issueDate-" . Str::random(32) . '.pdf';
 
-        // Spills to a temp file past 8 MB, so a large paper never sits in memory.
-        $joined = fopen('php://temp/maxmemory:' . (8 * 1024 * 1024), 'w+b');
-        try {
-            for ($i = 0; $i < $totalChunks; $i++) {
-                $part = $disk->readStream("$dir/$i");
-                if (!$part) {
-                    return "The upload is incomplete (part " . ($i + 1) . " of $totalChunks is missing). Please upload the PDF again.";
-                }
-                stream_copy_to_stream($part, $joined);
-                fclose($part);
-            }
-
-            $size = ftell($joined);
-            rewind($joined);
-            if (!str_contains((string) fread($joined, 1024), '%PDF-')) {
-                $disk->deleteDirectory($dir);
-                return 'That file is not a PDF.';
-            }
-            rewind($joined);
-
-            $slug = Publication::whereKey($publicationId)->value('slug') ?? 'paper';
-            $path = "epaper/$slug/$issueDate-" . Str::random(32) . '.pdf';
-            if (!$disk->writeStream($path, $joined)) {
-                return "Couldn't save the PDF. Please try again.";
-            }
-        } finally {
-            fclose($joined);
-        }
-
-        $disk->deleteDirectory($dir);
-
-        return ['path' => $path, 'size' => $size];
+        return $this->joinChunks(
+            EpaperEdition::disk(),
+            $this->uploadDir($uploadId),
+            $totalChunks,
+            $path,
+            fn (string $head) => str_contains($head, '%PDF-') ? null : 'That file is not a PDF.',
+            label: 'PDF',
+        );
     }
 
     private function deleteFiles(EpaperEdition $edition): void
     {
         Storage::disk(EpaperEdition::disk())->delete($edition->file_path);
         if ($cover = $edition->getRawOriginal('cover')) Storage::disk('public')->delete($cover);
-    }
-
-    /** 75% of the smaller PHP upload limit, between 256 KB and 8 MB. */
-    private function chunkSize(): int
-    {
-        $limit = min($this->iniBytes('upload_max_filesize'), $this->iniBytes('post_max_size'));
-
-        return (int) max(256 * 1024, min(8 * 1024 * 1024, $limit * 0.75));
-    }
-
-    private function iniBytes(string $key): int
-    {
-        $value = trim((string) ini_get($key));
-        $bytes = (int) $value;
-
-        return match (strtolower(substr($value, -1))) {
-            'g' => $bytes * 1024 ** 3,
-            'm' => $bytes * 1024 ** 2,
-            'k' => $bytes * 1024,
-            default => $bytes ?: PHP_INT_MAX,
-        };
     }
 }

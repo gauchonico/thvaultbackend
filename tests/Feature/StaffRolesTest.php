@@ -60,7 +60,7 @@ class StaffRolesTest extends TestCase
     {
         $this->actingAs($this->staff('editor'))->getJson('/api/me')
             ->assertJsonPath('staff_role', 'editor')
-            ->assertJsonPath('staff_areas', ['analytics', 'content', 'epaper', 'home', 'ads']);
+            ->assertJsonPath('staff_areas', ['analytics', 'content', 'epaper', 'home', 'ads', 'apps']);
         $this->actingAs($this->staff(null))->getJson('/api/me')->assertJsonPath('staff_areas', []);
         $this->assertContains('users', $this->staff(null, admin: true)->staff_areas);
     }

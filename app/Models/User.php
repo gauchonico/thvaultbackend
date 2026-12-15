@@ -36,7 +36,7 @@ class User extends Authenticatable
      * (routes/api.php); this tells the console which tabs to show.
      */
     public const STAFF_AREAS = [
-        'editor'  => ['analytics', 'content', 'epaper', 'home', 'ads'],
+        'editor'  => ['analytics', 'content', 'epaper', 'home', 'ads', 'apps'],
         'finance' => ['analytics', 'revenue', 'partners', 'subscriptions', 'plans', 'referrals'],
     ];
 

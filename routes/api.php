@@ -31,6 +31,8 @@ use App\Http\Controllers\Api\AdminPartnerController;
 use App\Http\Controllers\Api\AnalyticsController;
 use App\Http\Controllers\Api\ReferralController;
 use App\Http\Controllers\Api\AdminReferralController;
+use App\Http\Controllers\Api\AppReleaseController;
+use App\Http\Controllers\Api\DeviceLoginController;
 
 // ─── Public routes ────────────────────────────────────────────────────────────
 Route::post('/register', [AuthController::class, 'register']);
@@ -47,6 +49,13 @@ Route::get('/promo-cards', [PromoCardController::class, 'index']);
 Route::get('/plans', [PlanController::class, 'index']);
 Route::get('/ads/active', [AdController::class, 'active']);
 Route::get('/release-notes/latest', [ReleaseNoteController::class, 'latest']);
+
+// App downloads: the newest published build (the TV app also uses it to offer updates).
+Route::get('/app-releases/latest', [AppReleaseController::class, 'latest']);
+
+// TV sign-in with a phone: the TV gets a code and polls; a signed-in phone approves it.
+Route::post('/device-login',      [DeviceLoginController::class, 'start'])->middleware('throttle:10,1');
+Route::post('/device-login/poll', [DeviceLoginController::class, 'poll'])->middleware('throttle:60,1');
 
 // ePaper: the newsstand and edition details are public; the PDF itself needs an account.
 Route::get('/epaper/newsstand',                          [EpaperController::class, 'newsstand']);
@@ -78,6 +87,13 @@ Route::middleware('auth:sanctum')->group(function () {
 
     // Refer & earn
     Route::get('/me/referrals', [ReferralController::class, 'me']);
+
+    // Approving a TV sign-in from a phone or computer
+    Route::middleware('throttle:20,1')->group(function () {
+        Route::get('/device-login/{code}',          [DeviceLoginController::class, 'show']);
+        Route::post('/device-login/{code}/approve', [DeviceLoginController::class, 'approve']);
+        Route::post('/device-login/{code}/deny',    [DeviceLoginController::class, 'deny']);
+    });
 
     // Following clubs and creators
     Route::get('/me/following',                       [PartnerController::class, 'following']);
@@ -127,7 +143,7 @@ Route::middleware('auth:sanctum')->group(function () {
 // ─── Staff console ───────────────────────────────────────────────────────────
 // Each group lists the staff roles that may use it; admins can use everything.
 
-// Editors (and admins): shows, podcasts, ePaper, channels, home page and ads
+// Editors (and admins): shows, podcasts, ePaper, channels, home page, ads and app downloads
 Route::middleware(['auth:sanctum', 'staff:editor'])->prefix('admin')->group(function () {
     Route::get('/video-meta',                     [VideoMetaController::class, 'show']);
     Route::post('/episodes/{showId}',             [AdminController::class, 'addEpisode']);
@@ -179,6 +195,13 @@ Route::middleware(['auth:sanctum', 'staff:editor'])->prefix('admin')->group(func
     Route::post('/epaper/uploads',                       [AdminEpaperController::class, 'startUpload']);
     Route::post('/epaper/uploads/{uploadId}/chunks',     [AdminEpaperController::class, 'uploadChunk']);
     Route::delete('/epaper/uploads/{uploadId}',          [AdminEpaperController::class, 'cancelUpload']);
+    Route::get('/app-releases',                          [AppReleaseController::class, 'index']);
+    Route::post('/app-releases',                         [AppReleaseController::class, 'store']);
+    Route::put('/app-releases/{appRelease}',             [AppReleaseController::class, 'update']);
+    Route::delete('/app-releases/{appRelease}',          [AppReleaseController::class, 'destroy']);
+    Route::post('/app-releases/uploads',                 [AppReleaseController::class, 'startUpload']);
+    Route::post('/app-releases/uploads/{uploadId}/chunks', [AppReleaseController::class, 'uploadChunk']);
+    Route::delete('/app-releases/uploads/{uploadId}',    [AppReleaseController::class, 'cancelUpload']);
 });
 
 // Editors and Analyst / Finance: content analytics, and the partner list for show forms
